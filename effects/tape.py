@@ -76,6 +76,13 @@ class TapeNoise(Effect):
     }
     PARAMS = [
         C("modo", "Modo", MODOS),
+        F("tracking", "Desajuste de tracking", .32, 0, 1),
+        F("servo", "Estabilizador TBC", .24, 0, 1),
+        F("eco", "Eco de cinta", .15, 0, .85),
+        F("fase_c", "Deriva de fase del color", .32, 0, 1),
+        F("retardo", "Retardo de croma · px", 2.5, -12, 16),
+        F("peine", "Entrelazado de campos", .6, 0, 1),
+        F("rf", "Pérdida de señal RF", .23, 0, 1),
         C("calidad", "Formato de cinta", list(CALIDAD.keys()), "8 mm estándar"),
         F("intensidad", "Intensidad general", 1.0, 0.0, 1.5),
         F("bandas", "Cantidad de bandas de ruido", 1.0, 0.0, 2.0),
@@ -95,6 +102,7 @@ class TapeNoise(Effect):
     def reset(self):
         self.rng = np.random.default_rng(8)
         self.shape = None
+        self.field_mem = None
         self.vec = dict(VEC["play"])
         self.prev_state = None
         self.bands = []
@@ -196,7 +204,10 @@ class TapeNoise(Effect):
 
         V = self.vec
         inten = self.value("intensidad", ctx)
-        want = V["bands"] * self.value("bandas", ctx)
+        if inten <= 0:
+            return frame
+        track = self.value("tracking", ctx)
+        want = (.7 + track) * V["bands"] * self.value("bandas", ctx)
         self._update_bands(want, V, h)
         if not self.bands and abs(self.kick) < 0.25 and max(
                 V[k] for k in ("amp", "jitter", "flag", "head", "color", "drop", "grain", "flicker", "vjit",
@@ -229,11 +240,27 @@ class TapeNoise(Effect):
         dy = float(dy + wob * V["vjit"] * 1.2 * sc * np.sin(self.n * 0.09))
         self.kick *= 0.78
         self.roll *= 0.86
+        # Conmutación de cabezales: la discontinuidad alterna entre campos.
+        sweep = self.n * 30 / max(ctx.fps, 1)
+        seam = h*(.976 + .008*np.sin(.21*sweep) + .004*(self.n%2))
+        tail = self.yy >= seam
+        dx[tail] -= (9+track*32)*hd*sc*V["head"]*inten
+        dx *= 1-self.value("servo", ctx)*.94
+        dy *= 1-self.value("servo", ctx)*.65
         img = frame
         if np.abs(dx).max() > 0.05 or abs(dy) > 0.05:
             img = cv2.remap(frame, self.X + dx[:, None], self.Y + dy, cv2.INTER_LINEAR,
                             borderMode=cv2.BORDER_REPLICATE)
 
+        if self.field_mem is not None and self.field_mem.shape == img.shape:
+            field_mix = self.value("peine", ctx)*min(1., 1.6*V["soft"])
+            old = self.field_mem
+            self.field_mem = img.copy()
+            img = img.copy()
+            rows = slice(self.n%2, None, 2)
+            img[rows] = cv2.addWeighted(img[rows], 1-field_mix, old[rows], field_mix, 0)
+        else:
+            self.field_mem = img.copy()
         # --- filtro analógico: luma blanda, croma emborronado y desfasado, color que se va
         sl, scx, nm = CALIDAD[self.value("calidad", ctx)]
         soft = V["soft"]
@@ -243,17 +270,31 @@ class TapeNoise(Effect):
         ring = self.value("contornos", ctx)
         if ring > 0.01:
             Y = cv2.addWeighted(Y, 1.0 + 1.4 * ring, cv2.GaussianBlur(Y, (0, 0), 1.6 * sc), -1.4 * ring, 0)
-        shift = int(round((2 + 2 * soft) * sc))
+        echo = self.value("eco", ctx)*soft
+        delay = min(w-1,max(1,round(10*sc)))
+        Y[:, delay:] = cv2.addWeighted(Y[:,delay:], 1-echo, Y[:,:-delay], echo, 0)
+        # Pérdidas cortas de RF compensadas con la línea anterior.
+        rf = self.value("rf", ctx)*V["drop"]*inten
+        for _ in range(rng.poisson(rf*55)):
+            y = int(rng.integers(1,h))
+            x = int(rng.integers(w))
+            seg = slice(x, x+int(2+rng.exponential(w*.09)))
+            Y[y,seg] = np.clip(Y[y-1,seg].astype('f')+rng.normal(0,54),0,255)
+        if tail.any():
+            Y[tail] = np.clip(Y[tail].astype('f') + rng.normal(0, hd*V["head"]*36, Y[tail].shape),0,255)
+        shift = int(round(self.value("retardo", ctx)*sc))
         chroma = []
         for c in (1, 2):
             ch = cv2.GaussianBlur(ycc[..., c].astype(np.float32), (0, 0),
                                   sigmaX=scx * sc * (1 + 0.5 * soft), sigmaY=1.0)
-            chroma.append(np.roll(ch, shift, axis=1) - 128.0)
+            chroma.append(ch[:, np.clip(np.arange(w)-shift, 0, w-1)] - 128.0)
         cr, cb = chroma
         loss = float(np.clip(V["color"] * self.value("color", ctx) * (0.6 + 0.4 * rng.random()), 0, 0.95))
         sat = (1.0 - loss) * (1.0 - 0.85 * Mrow)[:, None]
         ang = float(rng.normal(0, 0.06)) * V["color"] * self.value("color", ctx)
-        ca, sa = np.cos(ang), np.sin(ang)
+        ang += (self.value("fase_c", ctx)*V["soft"]*(.21*np.sin(.06*self.yy+sweep*.17)
+                + track*.65*walk + Mrow*1.3))[:,None]
+        ca, sa = np.cos(ang).astype("f"), np.sin(ang).astype("f")
         cr, cb = (ca * cr - sa * cb) * sat + 128.0, (sa * cr + ca * cb) * sat + 128.0
         out = cv2.cvtColor(cv2.merge([Y, np.clip(cr, 0, 255).astype(np.uint8),
                                       np.clip(cb, 0, 255).astype(np.uint8)]), cv2.COLOR_YCrCb2BGR)
@@ -267,7 +308,7 @@ class TapeNoise(Effect):
             band = 0.72 * gray + 0.28 * luma
             band3 = np.dstack([band * 1.05, band, band * 0.93])        # tinte frío de la nieve
             m = np.clip(M, 0, 0.93)[..., None]
-            out = (out.astype(np.float32) * (1.0 - m) + band3 * m).astype(np.uint8)
+            out = cv2.blendLinear(out,cv2.convertScaleAbs(band3),1-m[:,:,0],m[:,:,0])
 
         # --- motas blancas (dropouts) con cola hacia la derecha
         nd = int(min(40, rng.poisson(V["drop"] * self.value("blancos", ctx) * inten * 5.0)))
@@ -302,7 +343,7 @@ class TapeNoise(Effect):
         gs = V["grain"] * self.value("grano", ctx) * inten * 9.0 * nm
         if gs > 0.3:
             g = (self._crop(self.fine, h, w) * gs).astype(np.int16)
-            out = np.clip(out.astype(np.int16) + g[..., None], 0, 255).astype(np.uint8)
+            out = cv2.add(out,cv2.merge([g]*3),dtype=cv2.CV_8U)
 
         # --- indicador en pantalla (se dibuja encima, sin ruido, como lo haría la cámara)
         if self.value("osd", ctx) and st in OSD:

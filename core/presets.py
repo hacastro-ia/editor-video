@@ -5,6 +5,15 @@ from core.pipeline import REGISTRY
 
 # (efecto, {parámetro: valor}, {parámetro: (señal, cantidad)})
 PRESETS = {
+    "CRT · Cámara 60 Hz": [("Pantalla CRT", {"mascara":"rejilla de apertura (RGB)", "brillo":1.34, "resplandor":.69}, {})],
+    "Cinta · VHS nocturno": [("Cámara analógica (VHS / Hi8)", {"calidad":"VHS","marca":"ninguna","tracking":.65,"eco":.45}, {})],
+    "Datamosh · Ruptura": [("Datamosh: Pixel-bending", {"modo":"pack (bloques de códec)", "canales":.46,"cuantizar":.24,"ruido":.21,"retencion":.44,"iframe":90}, {"fuerza":("graves",.52)})],
+    "Touch · Órbita": [("Relieve de señal", {"style":"Osciloscopio","wave":.22,"trail":.87}, {"wave":("graves",.23)})],
+    "Touch · Enjambre": [("Campo de partículas", {"palette":"Aurora","count":8200}, {})],
+    "Touch · Cultivo": [("Reacción de tinta", {"tone":"Ultravioleta"}, {})],
+    "Touch · Topografía": [("Relieve de señal", {"style":"Malla","color":"Hielo"}, {})],
+    "CRT · PAL sincronizado": [("Pantalla CRT", {"hz":50,"shutter":50,"pulso":0,"lineas_pantalla":288,"mascara":"máscara de sombra","brillo":1.4}, {})],
+    "Cinta · Rebobinado": [("Cinta 8mm: ruido de pausa y rebobinado", {"modo":"siempre rebobinado","osd":True}, {})],
     "Mandala reactivo": [
         ("Ciclo de color", {"paleta": "neón"}, {}),
         ("Mandala", {}, {"zoom": ("graves", 0.25)}),

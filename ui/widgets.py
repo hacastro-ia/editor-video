@@ -13,21 +13,22 @@ class FlatButton(tk.Label):
     def __init__(self, master, text="", command=None, style="ghost", width=None, **kw):
         self.style, self.command, self.active, self._disabled = style, command, False, False
         bg = master.cget("bg") if "bg" in master.keys() else T.PANEL
-        self.base_bg = {"ghost": bg, "solid": T.CARD, "primary": T.ACCENT, "icon": bg}[style]
+        self.base_bg = {"ghost": bg, "solid": T.CARD, "primary": T.ACCENT, "icon": T.CARD}[style]
         self.hover_bg = {"ghost": T.CARD_HOVER, "solid": T.CARD_HOVER, "primary": T.ACCENT_HOVER, "icon": T.CARD_HOVER}[style]
-        fg = "#ffffff" if style == "primary" else T.TEXT
+        fg = T.BG if style == "primary" else T.TEXT
         padx = 6 if style == "icon" else 12
-        super().__init__(master, text=text, bg=self.base_bg, fg=fg, font=T.FONT, padx=padx, pady=5, cursor="hand2",
+        super().__init__(master, text=text, bg=self.base_bg, fg=fg, font=T.FONT_BOLD if style=="primary" else T.FONT, padx=padx, pady=5, highlightthickness=1, highlightbackground=T.BORDER if style in ("icon","solid") else self.base_bg, takefocus=1, highlightcolor=T.VIOLET, cursor="hand2",
                          width=width or 0, **kw)
         self.bind("<Enter>", lambda e: self._paint(True))
         self.bind("<Leave>", lambda e: self._paint(False))
         self.bind("<ButtonRelease-1>", self._release)
+        self.bind("<Return>", lambda e: self.command() if self.command and not self._disabled else None)
 
     def _paint(self, hover):
         if self._disabled:
             return
         bg = self.hover_bg if hover else (T.ACCENT_DIM if self.active and self.style != "primary" else self.base_bg)
-        fg = T.ACCENT_HOVER if self.active and self.style != "primary" else ("#ffffff" if self.style == "primary" else T.TEXT)
+        fg = T.ACCENT_HOVER if self.active and self.style != "primary" else (T.BG if self.style == "primary" else T.TEXT)
         super().configure(bg=bg, fg=fg)
 
     def _release(self, e):
@@ -42,7 +43,7 @@ class FlatButton(tk.Label):
 
     def set_enabled(self, on):
         self._disabled = not on
-        super().configure(fg=T.TEXT if on else T.FAINT, cursor="hand2" if on else "arrow")
+        super().configure(fg=(T.BG if self.style=="primary" else T.TEXT) if on else T.FAINT, cursor="hand2" if on else "arrow")
 
 
 class Toggle(tk.Canvas):
@@ -61,7 +62,7 @@ class Toggle(tk.Canvas):
         self.create_oval(17, 1, 34, 17, fill=T.ACCENT if on else T.BORDER, outline="")
         self.create_rectangle(8, 1, 26, 17, fill=T.ACCENT if on else T.BORDER, outline="")
         x = 20 if on else 3
-        self.create_oval(x, 4, x + 11, 15, fill="#ffffff" if on else T.MUTED, outline="")
+        self.create_oval(x, 4, x + 11, 15, fill=T.BG if on else T.MUTED, outline="")
 
     def set(self, v):
         self.value = bool(v)
@@ -83,8 +84,8 @@ class Segmented(tk.Frame):
         self.btns = {}
         self.value = value if value is not None else options[0]
         for o in options:
-            b = tk.Label(self, text=o, font=T.FONT, padx=12, pady=7, cursor="hand2", bg=self.cget("bg"))
-            b.pack(side="left")
+            b = tk.Label(self, text=o, font=T.FONT, padx=9, pady=7, cursor="hand2", bg=self.cget("bg"))
+            b.pack(side="left",expand=True,fill="x")
             b.bind("<Button-1>", lambda e, v=o: self.select(v, True))
             b.bind("<Enter>", lambda e, bb=b: bb.configure(fg=T.TEXT))
             b.bind("<Leave>", lambda e: self._paint())
@@ -94,7 +95,7 @@ class Segmented(tk.Frame):
     def _paint(self):
         for o, b in self.btns.items():
             on = o == self.value
-            b.configure(fg=T.TEXT if on else T.MUTED, font=T.FONT_BOLD if on else T.FONT)
+            b.configure(bg=T.ACCENT_DIM if on else T.PANEL, fg=T.ACCENT if on else T.MUTED, font=T.FONT_BOLD if on else T.FONT)
 
     def select(self, v, fire=False):
         self.value = v
@@ -119,7 +120,7 @@ class Pills(tk.Frame):
     def _paint(self):
         for o, b in self.btns.items():
             on = o == self.value
-            b.configure(bg=T.ACCENT if on else T.CARD, fg="#ffffff" if on else T.MUTED)
+            b.configure(bg=T.ACCENT if on else T.CARD, fg=T.BG if on else T.MUTED)
 
     def select(self, v, fire=False):
         self.value = v
@@ -142,8 +143,13 @@ class ParamSlider(tk.Frame):
         top.pack(fill="x")
         self.lbl = tk.Label(top, text=label, font=T.FONT_SMALL, fg=T.MUTED, bg=self.cget("bg"), anchor="w")
         self.lbl.pack(side="left")
-        self.val = tk.Label(top, text="", font=T.FONT_SMALL, fg=T.TEXT, bg=self.cget("bg"))
+        self.val = tk.Label(top, text="", font=T.FONT_MONO, fg=T.VIOLET, bg=self.cget("bg"))
+        self.lbl.pack_forget()
         self.val.pack(side="right")
+        self.lbl.configure(wraplength=205,justify="left")
+        self.lbl.pack(side="left")
+        self.val.configure(cursor="hand2")
+        self.val.bind("<Button-1>", self._exact)
         self.cv = tk.Canvas(self, height=16, bg=self.cget("bg"), highlightthickness=0, cursor="sb_h_double_arrow")
         self.cv.pack(fill="x")
         self.cv.bind("<Configure>", lambda e: self._draw())
@@ -154,6 +160,13 @@ class ParamSlider(tk.Frame):
             w.bind("<MouseWheel>", self._wheel)
             w.bind("<Button-4>", self._wheel)
             w.bind("<Button-5>", self._wheel)
+
+    def _exact(self, event):
+        from tkinter.simpledialog import askfloat
+        v = askfloat("Valor exacto", self.lbl.cget("text"),initialvalue=self.value,
+                     minvalue=self.lo,maxvalue=self.hi,parent=self)
+        if v is not None:
+            self._set(v)
 
     def _frac(self):
         return 0.0 if self.hi == self.lo else (self.value - self.lo) / (self.hi - self.lo)
@@ -166,7 +179,7 @@ class ParamSlider(tk.Frame):
         c.create_line(6, y, w - 6, y, fill=T.BORDER, width=3, capstyle="round")
         x = 6 + self._frac() * (w - 12)
         c.create_line(6, y, x, y, fill=T.GOOD if self.modulated else T.ACCENT, width=3, capstyle="round")
-        c.create_oval(x - 5, y - 5, x + 5, y + 5, fill="#ffffff", outline="")
+        c.create_oval(x - 5, y - 5, x + 5, y + 5, fill=T.CARD_HOVER, outline=T.MUTED)
         self.val.configure(text=self.fmt(self.value))
 
     def _set(self, v, fire=True):
@@ -204,8 +217,10 @@ class TimelineBar(tk.Canvas):
     """Línea de tiempo con cabezal y marcas de eventos. Compatible con la API mínima de ttk.Scale."""
 
     def __init__(self, master, **kw):
-        super().__init__(master, height=22, bg=master.cget("bg"), highlightthickness=0, cursor="hand2", **kw)
+        super().__init__(master, height=44, bg=master.cget("bg"), highlightthickness=0, cursor="hand2", **kw)
         self.lo, self.hi, self.value, self.markers, self.disabled = 0.0, 1.0, 0.0, [], False
+        self.keys_list = []
+        self.peaks = []
         self.dragging = False
         self.bind("<Configure>", lambda e: self._draw())
         self.bind("<Button-1>", self._down)
@@ -242,17 +257,43 @@ class TimelineBar(tk.Canvas):
         return 8 + (v - self.lo) / (self.hi - self.lo) * (w - 16)
 
     def _draw(self):
-        self.delete("all")
-        w, y = max(self.winfo_width(), 20), 11
-        self.create_line(8, y, w - 8, y, fill=T.BORDER, width=3, capstyle="round")
+        w, y = max(self.winfo_width(), 20), 22
+        if getattr(self, "_back", None) != (w,id(self.peaks)):
+            self._back = (w,id(self.peaks))
+            self.delete("all")
+            for i in range(51):
+                xx = 8+(w-16)*i/50
+                self.create_line(xx,0,xx,7 if i%5==0 else 3,fill=T.FAINT if i%5==0 else T.BORDER)
+            for i,p in enumerate(self.peaks):
+                xx = 8+(w-16)*i/len(self.peaks)
+                self.create_line(xx,y-p,xx,y+p,fill="#695992",width=2)
+        self.delete("head")
+        self.create_line(8, y, w - 8, y, fill=T.BORDER, width=3, capstyle="round", tags="head")
         if self.disabled:
             return
         x = self._x(self.value)
-        self.create_line(8, y, x, y, fill=T.ACCENT, width=3, capstyle="round")
+        self.create_line(8, y, x, y, fill=T.ACCENT, width=3, capstyle="round", tags="head")
+        for idx in self.keys_list:
+            mx = self._x(idx)
+            self.create_polygon(mx-4,38,mx,34,mx+4,38,mx,42,fill=T.VIOLET,tags="head")
         for v, col in self.markers:
             mx = self._x(v)
-            self.create_rectangle(mx - 1, y - 7, mx + 1, y + 7, fill=col, outline="")
-        self.create_oval(x - 6, y - 6, x + 6, y + 6, fill="#ffffff", outline="")
+            self.create_rectangle(mx - 1, y - 7, mx + 1, y + 7, fill=col, outline="",tags="head")
+        self.create_oval(x - 6, y - 6, x + 6, y + 6, fill="#ffffff", outline="",tags="head")
+
+    def keyframes(self,values):
+        if values != self.keys_list:
+            self.keys_list = values
+            self._draw()
+
+    def waveform(self,pcm):
+        self._back = None
+        self.peaks = []
+        if pcm is not None and len(pcm):
+            import numpy as np
+            samples = np.abs(pcm[::max(1,len(pcm)//200000),0])
+            self.peaks = [min(16,16*float(np.max(s))**.6) for s in np.array_split(samples,min(360,len(samples)))]
+        self._draw()
 
     def _val_at(self, x):
         w = max(self.winfo_width() - 16, 1)

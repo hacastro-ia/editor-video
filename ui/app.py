@@ -25,9 +25,10 @@ from core.pipeline import REGISTRY, Chain
 from core.presets import PRESETS, build_preset
 from core.source import VideoSource
 from core.transport import FrameFetcher, build_plan
-from core.utils import prepare_frame
+from core.formats import INPUTS, OUTPUTS, reframe, pixel_ratio
 from ui import theme as T
-from ui.dialogs import CameraDialog, DatamoshDialog
+from ui.dialogs import CameraDialog
+from ui.mosh import DatamoshDialog
 from ui.panels import PanelsMixin
 from ui.projector import ProjectorWindow, list_monitors
 from ui.widgets import FlatButton
@@ -43,9 +44,10 @@ def _fmt_time(sec):
 class App(PanelsMixin, tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Editor de video")
-        self.geometry("1420x860")
-        self.minsize(1180, 720)
+        self.title("VIDEO / LAB    •    Editor de video")
+        w,h = min(1480,self.winfo_screenwidth()-24), min(900,self.winfo_screenheight()-80)
+        self.geometry(f"{w}x{h}+{max(0,(self.winfo_screenwidth()-w)//2)}+4")
+        self.minsize(1120, 680)
         self.settings = settings.load()
 
         self.source = VideoSource()
@@ -105,7 +107,9 @@ class App(PanelsMixin, tk.Tk):
                 return "break"
             return handler
 
-        keys = {"<space>": self.toggle_play, "<j>": lambda: self.toggle_search(-1), "<l>": lambda: self.toggle_search(1),
+        keys = {"<Control-z>":lambda:self._undo(False),"<Control-y>":lambda:self._undo(True),
+                "<Control-s>":self._save_patch, "<Left>":lambda:self.seek_to(self.cur_idx-1),
+                "<Right>":lambda:self.seek_to(self.cur_idx+1), "<a>":self._compare,"<space>": self.toggle_play, "<j>": lambda: self.toggle_search(-1), "<l>": lambda: self.toggle_search(1),
                 "<k>": self._pause, "<p>": self.toggle_projector, "<b>": self._toggle_blackout, "<r>": self._randomize_selected,
                 "<Control-e>": self.export, "<Control-o>": self.open_video}
         for k, fn in keys.items():
@@ -140,6 +144,8 @@ class App(PanelsMixin, tk.Tk):
         self.analysis = None
         self._reset_state()
         self.cur_idx = 0
+        self.source_label.set("CÁMARA")
+        self.seek.waveform(None)
         self.seek.state(["disabled"])
         self.seek.set_markers([])
         self._set_audio_src("Micrófono")
@@ -225,6 +231,9 @@ class App(PanelsMixin, tk.Tk):
             self.vj_next()
 
     def apply_preset(self, name, keep_pinned=False):
+        self._highlight(name)
+        if not keep_pinned:
+            self._show_tab("Efectos")
         pinned = [e for e in self.chain.effects if e.pin_first] if keep_pinned else []
         self.chain.clear()
         for e in pinned + build_preset(name):
@@ -235,6 +244,7 @@ class App(PanelsMixin, tk.Tk):
         self.status(f"Preset «{name}» aplicado.")
 
     def open_datamosh_tool(self):
+        self._pause()
         DatamoshDialog(self, initial_file=self.source.path if (self.source.is_open and not self.source.is_camera) else None)
 
     def _set_transport(self, t):
@@ -245,6 +255,8 @@ class App(PanelsMixin, tk.Tk):
         self.btn_ff.set_active(t == "ff")
 
     def _on_close(self):
+        if self.busy:
+            return
         try:
             self._pause()
             self._stop_live()
@@ -256,6 +268,7 @@ class App(PanelsMixin, tk.Tk):
             self.destroy()
 
     def add_effect(self, cls):
+        self._highlight("Cadena personalizada")
         e = cls()
         idx = self.chain.add(e)
         self._refresh_list(select=idx)
@@ -283,12 +296,12 @@ class App(PanelsMixin, tk.Tk):
         self.chain.reset()
         self.faces.clear_tracks()
 
-    def open_video(self):
+    def open_video(self,path=None):
         if self.busy:
             return
-        path = filedialog.askopenfilename(
+        path = path or filedialog.askopenfilename(
             title="Elegir video",
-            filetypes=[("Video", "*.mp4 *.mov *.avi *.mkv *.webm *.m4v *.wmv *.mpg *.mpeg"), ("Todos", "*.*")])
+            filetypes=INPUTS)
         if not path:
             return
         self._pause()
@@ -297,6 +310,8 @@ class App(PanelsMixin, tk.Tk):
             messagebox.showerror("Abrir video", "No se pudo abrir ese archivo.")
             return
         self.analysis = None
+        self.source_label.set(os.path.basename(path)[:36])
+        self.seek.waveform(None)
         self.seek.state(["!disabled"])
         self.seek.configure(from_=0, to=max(1, self.source.total - 1))
         self._set_audio_src("Del video")
@@ -333,6 +348,7 @@ class App(PanelsMixin, tk.Tk):
         a.set_sensitivity(self.sens_var.get())
         a.muted = self.mute_var.get()
         self.analysis = a
+        self.seek.waveform(a.pcm)
         self.audio_note.set(f"Audio analizado ({a.duration:.1f} s).")
         if self.transport == "play" and self.audio_src.get() == "Del video":
             self._start_audio(self.cur_idx / self.source.fps)
@@ -641,9 +657,11 @@ class App(PanelsMixin, tk.Tk):
 
     def _process_show(self, frame, idx, state=None, out_idx=None):
         self.last_frame_raw = frame
-        f = prepare_frame(frame, self._max_width())
+        f = reframe(frame,self._max_width(),self.aspect.get(),self.framing.get(),pixel_ratio(self.source.cap),self.field.get())
+        self._compare_frame = f.copy() if self.compare else f
         ctx = self.ctx
         ctx.transport = state or (self.transport if not self.source.is_camera else "play")
+        ctx.source_index = idx
         ctx.frame_index = idx if out_idx is None else out_idx
         ctx.fps = self.source.fps
         if self.source.is_camera:
@@ -652,9 +670,12 @@ class App(PanelsMixin, tk.Tk):
             ctx.time = out_idx / self.source.fps
         else:
             ctx.time = idx / self.source.fps
-        ctx.audio = self._features(ctx.time)
+        ctx.audio = self._features(idx / ctx.fps if out_idx is not None else ctx.time)
+        if self.automated and any(p.keys for p,_,_ in self.automated):
+            self._sync_controls()
         self._vj_check(float(ctx.audio.get("beat", 0.0)))
         out = self.chain.process(f, ctx)
+        self.metrics.set(f"{out.shape[1]} × {out.shape[0]}   /   F {idx:05d}")
         self.last_out = out
         self._display(out)
         if not self.source.is_camera:
@@ -671,6 +692,7 @@ class App(PanelsMixin, tk.Tk):
         self._last_frame_t = now
 
     def _request_refresh(self):
+        self._checkpoint()
         if self.playing or self._refresh_pending or self.last_frame_raw is None or self.busy:
             return
         self._refresh_pending = True
@@ -709,6 +731,10 @@ class App(PanelsMixin, tk.Tk):
         s = min(cw / w, ch / h)
         nw, nh = max(1, int(w * s)), max(1, int(h * s))
         disp = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+        if self.compare and self.last_frame_raw is not None:
+            mid = nw//2
+            disp[:,:mid] = cv2.resize(self._compare_frame,(nw,nh))[:,:mid]
+            disp[:,mid:mid+2] = (136,255,57)
         img = Image.fromarray(cv2.cvtColor(disp, cv2.COLOR_BGR2RGB))
         if self.overlay_var.get() and any(e.enabled and e.name == "Censura de caras" for e in self.chain.effects):
             self._draw_overlay(img, s)
@@ -791,8 +817,9 @@ class App(PanelsMixin, tk.Tk):
         if not self.source.is_open or self.source.is_camera or not self.source.path:
             messagebox.showinfo("Exportar", "Abre un video de archivo para exportar (la webcam no se exporta).")
             return
-        path = filedialog.asksaveasfilename(defaultextension=".mp4", filetypes=[("MP4", "*.mp4")],
-                                            initialfile="editado.mp4")
+        formats = sorted(OUTPUTS,key=lambda p:not p[0].startswith(self.container.get()))
+        path = filedialog.asksaveasfilename(defaultextension=formats[0][1][1:], filetypes=formats,
+                                            initialfile="editado")
         if not path:
             return
         self._pause()
@@ -802,7 +829,9 @@ class App(PanelsMixin, tk.Tk):
         ctx.faces = self.faces
         ctx.bpm, ctx.beats_per_cycle = self.ctx.bpm, self.ctx.beats_per_cycle
         audio = self.analysis if self.audio_src.get() != "Ninguno" else None
-        max_w = self._max_width()               # se lee aquí: Tk no es seguro desde otro hilo
+        max_w = 0 if self.output_size.get()=="Original" else int(self.output_size.get())
+        aspect,fit,field = self.aspect.get(),self.framing.get(),self.field.get()
+        crf = int(self.output_quality.get().split()[-1])
         src_path = self.source.path
         plan = None
         if self.events:
@@ -822,6 +851,7 @@ class App(PanelsMixin, tk.Tk):
         ttk.Label(dlg, textvariable=lab, padding=6).pack()
         FlatButton(dlg, "Cancelar", cancel.set, "solid").pack(pady=(0, 12))
         dlg.protocol("WM_DELETE_WINDOW", cancel.set)
+        dlg.grab_set()
 
         def progress(i, total):
             state["i"], state["total"] = i, max(1, total)
@@ -829,7 +859,7 @@ class App(PanelsMixin, tk.Tk):
         def work():
             try:
                 state["msg"] = export_video(src_path, path, self.chain, ctx, max_w, audio, progress, cancel,
-                                            plan=plan, pcm=pcm)
+                                            plan=plan, pcm=pcm, crf=crf,aspect=aspect,fit=fit,field=field)
             except Exception as e:
                 traceback.print_exc()
                 state["err"] = str(e)

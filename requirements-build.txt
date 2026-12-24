@@ -1,4 +1,4 @@
-# Versiones exactas con las que se compilo y probo el ejecutable de la v1.0.
+# Versiones exactas con las que se compilo y probo el ejecutable de la v1.1.
 # Se usan solo para empaquetar (CI / build local reproducible).
 # Para desarrollo normal usa requirements.txt.
 numpy==2.5.3

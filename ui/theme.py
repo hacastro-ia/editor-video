@@ -6,20 +6,21 @@ import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
 
-BG = "#0b0b0e"          # ventana
-PANEL = "#111115"       # paneles laterales
-CARD = "#17171c"        # tarjetas y campos
-CARD_HOVER = "#1f1f26"
-BORDER = "#26262e"
-TEXT = "#e8e8ee"
-MUTED = "#7d7d8a"
-FAINT = "#4a4a55"
-ACCENT = "#7c6cff"      # único color de acento
-ACCENT_HOVER = "#9486ff"
-ACCENT_DIM = "#2a2550"
-GOOD = "#35d0ba"
-WARN = "#ffb454"
-DANGER = "#ff6b7a"
+BG = "#111214"
+PANEL = "#191a1d"
+CARD = "#24262a"
+CARD_HOVER = "#33363b"
+BORDER = "#303236"
+TEXT = "#e8e9e6"
+MUTED = "#b5b6be"
+FAINT = "#94969e"
+ACCENT = "#39ff88"
+ACCENT_HOVER = "#88ffb4"
+ACCENT_DIM = "#163c2c"
+GOOD = "#49e2bb"
+VIOLET = "#b49aff"
+WARN = "#ffbf68"
+DANGER = "#ff7887"
 
 FAMILY = "TkDefaultFont"
 FONT = (FAMILY, 10)
@@ -40,12 +41,12 @@ def init_fonts(root):
             break
     else:
         FAMILY = tkfont.nametofont("TkDefaultFont").actual("family")
-    size = 10 if not sys.platform == "darwin" else 12
+    size = 9 if not sys.platform == "darwin" else 12
     FONT = (FAMILY, size)
     FONT_SMALL = (FAMILY, size - 1)
     FONT_BOLD = (FAMILY, size, "bold")
     FONT_TITLE = (FAMILY, size + 2, "bold")
-    for fam in ("JetBrains Mono", "Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono"):
+    for fam in ("IBM Plex Mono", "JetBrains Mono", "Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono"):
         if fam in available:
             FONT_MONO = (fam, size - 1)
             break
@@ -89,3 +90,6 @@ def apply_style(root):
     root.option_add("*Menu.activeForeground", "#ffffff")
     root.option_add("*Menu.borderWidth", 0)
     root.option_add("*Menu.font", FONT)
+    s.configure("Horizontal.TProgressbar",background=ACCENT,troughcolor=CARD)
+    root.option_add("*Menu.activeForeground", BG)
+    root.option_add("*TCombobox*Listbox.selectForeground", BG)

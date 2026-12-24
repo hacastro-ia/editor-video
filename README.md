@@ -1,8 +1,10 @@
-# 🎬 Editor de Video estilo TouchDesigner — v1.0
+# 🎬 Editor de Video estilo TouchDesigner — v1.1
 
-**Editor de escritorio para crear visuales y editar video en tiempo real**: una cadena de **48 efectos apilables** con controles finos, modulación reactiva al audio, cámaras en vivo, ventana de proyección, datamosh (simulado y **real**), CRT/VHS, psicodélicos, detección de personas y objetos (YOLO), censura facial y exportación a MP4.
+**Editor de escritorio para crear visuales y editar video en tiempo real**: una cadena de **48 efectos apilables** con controles finos, modulación reactiva al audio, cámaras en vivo, ventana de proyección, datamosh (simulado y **real**), CRT/VHS, psicodélicos, detección de personas y objetos (YOLO), censura facial y exportación a MP4, AVI y M2T.
 
-![Captura del editor: censura de caras con YOLO sobre un video](docs/captura.jpg)
+Incluye **Datamosh Studio** para editar el movimiento cuadro a cuadro (donante Xvid, edición de cuadros I/P, transiciones por fragmento) y la consola **Video Lab** con 43 presets.
+
+![Captura del editor: esqueleto neón con YOLO sobre un video de personas](docs/captura.jpg)
 
 ## ⬇️ Descarga
 
@@ -16,6 +18,15 @@
 
 > Requiere **Windows 10/11 (64 bits)**. Todo el motor (Python + librerías + FFmpeg) va dentro del ejecutable: no instala nada más.
 
+## 🖼️ Galería
+
+| | |
+|---|---|
+| ![Editor principal](docs/capturas/editor.jpg) **Editor**: abre un video y elige un preset | ![Pantalla CRT](docs/capturas/crt.jpg) **Pantalla CRT**: cámara de tubo con controles finos |
+| ![Cámara analógica VHS](docs/capturas/vhs.jpg) **Cámara analógica (VHS / Hi8)**: tracking, eco, color y ruido | ![Campo de partículas](docs/capturas/particulas.jpg) **Campo de partículas**: flujo óptico en tiempo real |
+| ![YOLO](docs/capturas/yolo.jpg) **YOLO**: puntos y esqueleto de personas | ![Datamosh Studio](docs/capturas/datamosh-studio.jpg) **Datamosh Studio**: montaje por fragmentos |
+| ![Edición I/P](docs/capturas/datamosh-cuadros.jpg) **Edición I/P**: quitar, repetir, forzar I y conservar cuadros |  |
+
 ## 🚀 Primeros pasos
 
 1. Ejecutar el programa.
@@ -23,12 +34,15 @@
 3. `Ctrl+O` abrir video → `Espacio` reproducir → probar un **Preset**.
 4. `Ctrl+E` exportar MP4.
 
+Guía completa de uso: [`docs/VIDEO_LAB.md`](docs/VIDEO_LAB.md).
+
 ## ✨ Qué incluye
 
-- **Efectos de imagen**: ajuste de color, neón, glitch RGB, feedback, bloom, CRT/VHS, datamosh, psicodélicos, caleidoscopios, plasma generativo, etc.
+- **Efectos de imagen**: ajuste de color, neón, glitch RGB, feedback, bloom, CRT/VHS, datamosh, psicodélicos, caleidoscopios, plasma generativo, campo de partículas, relieve de señal, reacción de tinta, etc.
+- **Datamosh Studio**: montaje con recorte por asas, inserción y división, transiciones por fragmento (Corte limpio, Arrastre, Estallido, Disolver RGB), 34 modos de tratamiento del movimiento, donante Xvid compatible con Studio 1.0, edición de cuadros I/P, proyectos JSON y previsualización silenciosa.
 - **Audio**: modulación de cualquier parámetro con beat / graves · medios · agudos / volumen / micrófono.
 - **YOLO**: detección de objetos, personas (puntos/esqueleto), siluetas, censura facial, biblioteca de imágenes.
-- **Producción**: proyección en monitor externo, cámara en vivo (hasta 1080p), Auto-VJ, guion de cinta, datamosh real vía FFmpeg.
+- **Producción**: proyección en monitor externo, cámara en vivo (hasta 1080p), Auto-VJ, guion de cinta, datamosh real vía FFmpeg, entrada HDV/M2T y exportación a MP4, AVI y M2T.
 
 ## 📋 Requisitos
 

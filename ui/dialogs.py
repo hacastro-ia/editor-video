@@ -5,6 +5,7 @@ import os
 import queue
 import threading
 import tkinter as tk
+from core.formats import INPUTS, OUTPUTS
 from tkinter import filedialog, messagebox, ttk
 
 import cv2
@@ -193,7 +194,7 @@ class DatamoshDialog(BackgroundMixin, tk.Toplevel):
         self.transient(master)
         self.resizable(False, False)
         tk.Label(self, text="Datamosh real", font=T.FONT_TITLE, fg=T.TEXT, bg=T.PANEL).pack(anchor="w")
-        tk.Label(self, text="Rompe de verdad la compresión del video (no es una simulación). Se guarda como un MP4 nuevo.",
+        tk.Label(self, text="Rompe de verdad la compresión del video (no es una simulación). Se guarda en MP4, AVI o M2T.",
                  font=T.FONT_SMALL, fg=T.MUTED, bg=T.PANEL, wraplength=520, justify="left").pack(anchor="w", pady=(2, 10))
         self.mode = tk.StringVar(value=dm.MODES[0])
         _row(self, "Técnica", lambda p: ttk.Combobox(p, textvariable=self.mode, values=dm.MODES, state="readonly"))
@@ -253,7 +254,7 @@ class DatamoshDialog(BackgroundMixin, tk.Toplevel):
         return f
 
     def _add(self):
-        for p in filedialog.askopenfilenames(parent=self, filetypes=[("Video", "*.mp4 *.mov *.avi *.mkv *.webm *.m4v"), ("Todos", "*.*")]):
+        for p in filedialog.askopenfilenames(parent=self, filetypes=INPUTS):
             self.files.insert("end", p)
 
     def _run(self):
@@ -265,7 +266,7 @@ class DatamoshDialog(BackgroundMixin, tk.Toplevel):
         if mode == dm.MODES[2] and len(srcs) < 2:
             messagebox.showinfo("Datamosh real", "Para combinar necesitas al menos dos videos.", parent=self)
             return
-        out = filedialog.asksaveasfilename(parent=self, defaultextension=".mp4", filetypes=[("MP4", "*.mp4")], initialfile="datamosh.mp4")
+        out = filedialog.asksaveasfilename(parent=self, defaultextension=".mp4", filetypes=OUTPUTS, initialfile="datamosh")
         if not out:
             return
         try:
@@ -275,7 +276,7 @@ class DatamoshDialog(BackgroundMixin, tk.Toplevel):
                       every={"todos": 1, "uno de cada 2": 2, "uno de cada 3": 3}[self.remove.get()],
                       range_s=(float(self.rng_a.get()), float(self.rng_b.get())), repeat_times=times,
                       repeat_count=int(self.count.get()), repeat_len=int(self.length.get()), quality=int(float(self.quality.get())),
-                      keep_audio=self.audio.value)
+                      keep_audio=self.audio.value, aspect=self.master.aspect.get(), fit=self.master.framing.get())
             if self.width.get() != "Original":
                 fps, n, w0, h0 = dm.video_info(srcs[0])
                 wd = int(self.width.get())

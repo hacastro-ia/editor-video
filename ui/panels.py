@@ -43,7 +43,10 @@ DESCRIPCIONES = {
 }
 
 
-class PanelsMixin:
+from ui.studio import Studio
+
+
+class PanelsMixin(Studio):
     # ===================================================================== construcción
     def _build_ui(self):
         self.configure(bg=T.BG)
@@ -67,10 +70,10 @@ class PanelsMixin:
         FlatButton(right, "Exportar", self.export, "primary").pack(side="left", padx=(6, 0))
         left = tk.Frame(bar, bg=T.BG)
         left.pack(side="left", padx=(16, 0))
-        tk.Label(left, text="◐", fg=T.ACCENT, bg=T.BG, font=(T.FAMILY, 17)).pack(side="left")
-        tk.Label(left, text="Editor", fg=T.TEXT, bg=T.BG, font=T.FONT_BOLD).pack(side="left", padx=(6, 18))
-        FlatButton(left, "Abrir video", self.open_video, "ghost").pack(side="left")
-        FlatButton(left, "Cámara", self.open_camera_dialog, "ghost").pack(side="left", padx=2)
+        tk.Label(left, text="▂▆█▅▂", fg=T.ACCENT, bg=T.BG, font=(T.FAMILY, 17)).pack(side="left")
+        tk.Label(left, text="V I D E O   /   L A B", fg=T.TEXT, bg=T.BG, font=("Segoe UI",11,"bold")).pack(side="left", padx=(6, 18))
+        FlatButton(left, "−1 f", lambda:self.seek_to(self.cur_idx-1), "icon").pack(side="left",padx=2)
+        FlatButton(left, "+1 f", lambda:self.seek_to(self.cur_idx+1), "icon").pack(side="left",padx=2)
         mid = tk.Frame(bar, bg=T.BG)
         mid.pack(side="left", expand=True)
         self.btn_rew = FlatButton(mid, "◀◀", lambda: self.toggle_search(-1), "icon")
@@ -111,9 +114,14 @@ class PanelsMixin:
     def _build_body(self):
         body = tk.Frame(self, bg=T.BG)
         body.pack(fill="both", expand=True)
+        self._deck(body)
+        side = tk.Frame(body, bg=T.PANEL, width=392, highlightthickness=1, highlightbackground=T.BORDER)
+        side.pack(side="right", fill="y", padx=(10,10))
+        side.pack_propagate(False)
         stage = tk.Frame(body, bg=T.BG)
         stage.pack(side="left", fill="both", expand=True, padx=(14, 0), pady=(0, 6))
-        self.canvas = tk.Canvas(stage, bg="#050507", highlightthickness=0)
+        self._monitor(stage)
+        self.canvas = tk.Canvas(stage, bg="#090a0b", highlightthickness=1,highlightbackground=T.BORDER)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda e: self._redraw())
         self.canvas.bind("<Button-1>", self._on_canvas_click)
@@ -122,9 +130,6 @@ class PanelsMixin:
         self.seek.pack(fill="x", pady=(8, 0))
         self.seek.bind("<ButtonPress-1>", lambda e: setattr(self, "dragging", True), add="+")
         self.seek.bind("<ButtonRelease-1>", self._on_seek_release, add="+")
-        side = tk.Frame(body, bg=T.PANEL, width=392)
-        side.pack(side="right", fill="y", padx=(14, 0))
-        side.pack_propagate(False)
         self.tab_bar = Segmented(side, TABS, command=self._show_tab, value="Efectos")
         self.tab_bar.configure(bg=T.PANEL)
         self.tab_bar.pack(fill="x", padx=8, pady=(8, 0))
@@ -145,6 +150,7 @@ class PanelsMixin:
         self._build_tape_tab(self.tabs["Cinta"])
         self._build_faces_tab(self.tabs["Caras"])
         self._build_output_tab(self.tabs["Salida"])
+        self._strip(stage)
         self._show_tab("Efectos")
 
     def _show_tab(self, name):
@@ -161,7 +167,7 @@ class PanelsMixin:
         FlatButton(top, "Vaciar", self._clear_chain, "ghost").pack(side="right")
         self.chain_scroll = ScrollFrame(tab, bg=T.PANEL)
         self.chain_scroll.pack(fill="x", pady=(10, 0))
-        self.chain_scroll.cv.configure(height=170)
+        self.chain_scroll.cv.configure(height=85)
         self.sel_index = None
         self.err_var = tk.StringVar()
         tk.Label(tab, textvariable=self.err_var, fg=T.DANGER, bg=T.PANEL, font=T.FONT_SMALL, wraplength=350, justify="left",
@@ -175,6 +181,7 @@ class PanelsMixin:
         EffectPicker(self, by_category(), self.add_effect, DESCRIPCIONES)
 
     def _clear_chain(self):
+        self._highlight("Señal original")
         self.chain.clear()
         self.sel_index = None
         self._refresh_list()
@@ -213,6 +220,7 @@ class PanelsMixin:
         if self.sel_index is not None and self.sel_index >= len(self.chain.effects):
             self.sel_index = len(self.chain.effects) - 1 if self.chain.effects else None
         sf = self.chain_scroll
+        sf.cv.configure(height=min(142, max(55, len(self.chain.effects)*51)))
         sf.clear()
         if not self.chain.effects:
             tk.Label(sf.inner, text="Sin efectos todavía.\nPulsa «Agregar efecto» o elige un preset.", fg=T.FAINT, bg=T.PANEL,
@@ -227,7 +235,8 @@ class PanelsMixin:
             tg.pack(side="left")
             name = tk.Label(row, text=e.name + ("  ·  siempre primero" if e.pin_first else ""), fg=T.TEXT if e.enabled else T.FAINT,
                             bg=bg, font=T.FONT, anchor="w", cursor="hand2")
-            name.pack(side="left", padx=(10, 0), fill="x", expand=True)
+            name.configure(wraplength=212,justify="left")
+            name.pack(side="left", padx=(8, 0), fill="x", expand=True)
             for txt, cmd in (("✕", lambda i=i: (self._select_effect(i), self.remove_effect())),
                              ("▼", lambda i=i: self.move_effect(1, i)), ("▲", lambda i=i: self.move_effect(-1, i))):
                 b = tk.Label(row, text=txt, fg=T.MUTED, bg=bg, font=T.FONT_SMALL, padx=4, cursor="hand2")
@@ -242,28 +251,44 @@ class PanelsMixin:
 
     # ---------------------------------------------------------------- parámetros del efecto
     def _show_params(self, effect):
+        self.automated = []
+        self.seek.keyframes([])
         self.selected_effect = effect
         ps = self.pscroll
         ps.clear()
         inner = ps.inner
         if effect is None:
-            tk.Label(inner, text="Selecciona un efecto para ver sus controles.", fg=T.FAINT, bg=T.PANEL, font=T.FONT_SMALL).pack(
-                anchor="w", pady=10)
+            section(inner,"Acceso directo").pack(fill="x",pady=(0,9))
+            from core.pipeline import REGISTRY
+            for group,names in (("Analógico",["Pantalla CRT","Cámara analógica (VHS / Hi8)","Cinta 8mm: ruido de pausa y rebobinado"]),
+                                ("Movimiento",["Datamosh: Pixel-bending","Datamosh: Bloom (repetir delta)"]),
+                                ("TouchDesigner",["Campo de partículas","Relieve de señal","Reacción de tinta"])):
+                tk.Label(inner,text=group.upper(),fg=T.VIOLET,bg=T.PANEL,font=T.FONT_MONO).pack(anchor="w",pady=(7,3))
+                for n in names:
+                    b = FlatButton(inner,"＋   "+n,lambda k=n:self.add_effect(REGISTRY[k]),"solid")
+                    b.configure(anchor="w")
+                    b.pack(fill="x",pady=2,padx=(0,6))
             return
         head = tk.Frame(inner, bg=T.PANEL)
         head.pack(fill="x", pady=(0, 4), padx=(0, 6))
         tk.Label(head, text=effect.name, fg=T.TEXT, bg=T.PANEL, font=T.FONT_BOLD, wraplength=230, justify="left", anchor="w").pack(side="left")
         FlatButton(head, "↺", lambda: self._reset_effect(effect), "icon").pack(side="right")
         FlatButton(head, "Aleatorio", lambda: self._randomize_effect(effect), "solid").pack(side="right", padx=4)
+        tk.Label(inner,text="◇ clave  ·  clic derecho: borrar claves  ·  ∿ modular",font=T.FONT_MONO,fg=T.MUTED,bg=T.PANEL).pack(anchor="w",pady=(2,8))
         body = tk.Frame(inner, bg=T.PANEL)
         body.pack(fill="x", padx=(0, 10))
         for p in effect.params.values():
+            if p.key in ("captura","fase","preset","mascara","tracking","cortes","precision") and effect.category in ("Datamosh","Cinta analógica"):
+                section(body,{"captura":"Cámara","fase":"Sensor y cristal","preset":"Tubo","mascara":"Fósforo",
+                              "tracking":"Mecánica","cortes":"Detección de corte","precision":"Vectores"}[p.key]).pack(fill="x",pady=6)
             if not p.key.startswith("_"):
                 self._param_widget(body, effect, p)
         if "_mix" in effect.params:
             section(body, "Mezcla").pack(fill="x", pady=(8, 8))
             self._param_widget(body, effect, effect.params["_mix"])
             self._param_widget(body, effect, effect.params["_blend"], combo=True)
+
+        self._sync_controls()
 
     def _reset_effect(self, effect):
         effect.reset_params()
@@ -341,12 +366,32 @@ class PanelsMixin:
 
         def on_change(v):
             effect.set_value(p.key, v)
+            if p.keys:
+                p.keys = sorted({**dict(p.keys),self.cur_idx:v}.items())
+                self._sync_controls()
             self._request_refresh()
 
         sl = ParamSlider(top, p.label, p.lo, p.hi, p.value, p.default, on_change, fmt=fmt, integer=(p.kind == "int"),
                          modulated=p.mod_source != "ninguna")
         sl.pack(side="left", fill="x", expand=True)
-        if p.key.startswith("_"):                         # los controles de mezcla no se modulan desde aquí
+        def key(clear=False):
+            entries = dict(p.keys)
+            if clear:
+                entries.clear()
+            elif self.cur_idx in entries:
+                del entries[self.cur_idx]
+            else:
+                entries[self.cur_idx] = sl.value
+            p.keys = sorted(entries.items())
+            if not entries:
+                p.value = int(round(sl.value)) if p.kind=="int" else sl.value
+            self._sync_controls()
+            self._request_refresh()
+        keybtn = FlatButton(top,"◇",key,"icon")
+        keybtn.pack(side="right",padx=2)
+        keybtn.bind("<Button-3>",lambda ev:key(True))
+        self.automated.append((p,sl,keybtn))
+        if p.key.startswith("_"):
             return
         modrow = tk.Frame(holder, bg=T.PANEL)
         src = tk.StringVar(value=p.mod_source)
@@ -364,7 +409,7 @@ class PanelsMixin:
         shown = {"v": p.mod_source != "ninguna"}
         if shown["v"]:
             modrow.pack(fill="x")
-        btn = FlatButton(top, "⚡", None, "icon")
+        btn = FlatButton(top, "∿", None, "icon")
         btn.pack(side="right", padx=(6, 0))
 
         def toggle():
@@ -557,7 +602,24 @@ class PanelsMixin:
         cb = ttk.Combobox(r, textvariable=self.res_var, values=RESOLUCIONES, width=9, state="readonly")
         cb.pack(side="right")
         cb.bind("<<ComboboxSelected>>", lambda e: self._reprocess_current())
-        tk.Label(p, text="Se usa en la vista previa, la proyección y la exportación. Para proyectar en grande usa 1280 o más si tu equipo aguanta.",
+        self.field = tk.StringVar(value="Desactivado")
+        row = tk.Frame(p,bg=T.PANEL)
+        row.pack(fill="x",pady=4,padx=(0,8))
+        tk.Label(row,text="Desentrelazar · campo",fg=T.TEXT,bg=T.PANEL,font=T.FONT_SMALL).pack(side="left")
+        field = ttk.Combobox(row,textvariable=self.field,values=["Desactivado","Superior","Inferior"],width=15,state="readonly")
+        field.pack(side="right")
+        field.bind("<<ComboboxSelected>>",lambda ev:self._reprocess_current())
+        self.container = tk.StringVar(value="MP4")
+        section(p,"Exportación · MP4 / AVI / M2T").pack(fill="x",pady=(12,4))
+        self.output_size = tk.StringVar(value="Original")
+        self.output_quality = tk.StringVar(value="Alta · 18")
+        for label,var,values in (("Formato preferido",self.container,["MP4","AVI","M2T"]),("Ancho de salida",self.output_size,RESOLUCIONES),
+                                 ("Calidad de video",self.output_quality,["Máxima · 14","Alta · 18","Ligera · 24"])):
+            row = tk.Frame(p,bg=T.PANEL)
+            row.pack(fill="x",pady=3,padx=(0,8))
+            tk.Label(row,text=label,fg=T.TEXT,bg=T.PANEL,font=T.FONT_SMALL).pack(side="left")
+            ttk.Combobox(row,textvariable=var,values=values,width=15,state="readonly").pack(side="right")
+        tk.Label(p, text="La resolución de trabajo afecta a la vista previa y la proyección. El MP4 usa el ancho de salida, hasta el tamaño del original.",
                  fg=T.FAINT, bg=T.PANEL, font=T.FONT_SMALL, wraplength=340, justify="left").pack(anchor="w", pady=(4, 0))
         self.loop_var = tk.BooleanVar(value=True)
         self._toggle_row(p, "Repetir el video al terminar", True, lambda v: self.loop_var.set(v))
@@ -577,7 +639,7 @@ class PanelsMixin:
         FlatButton(p, "Siguiente preset ahora", self.vj_next, "solid").pack(anchor="w", pady=6)
 
         section(p, "Herramientas").pack(fill="x", pady=(18, 8), padx=(0, 8))
-        FlatButton(p, "Datamosh real (archivo)…", self.open_datamosh_tool, "solid").pack(anchor="w")
+        FlatButton(p, "Datamosh Studio (archivo)…", self.open_datamosh_tool, "solid").pack(anchor="w")
         FlatButton(p, "Biblioteca de imágenes…", self.open_library, "ghost").pack(anchor="w", pady=2)
         FlatButton(p, "Guardar un fotograma", self.save_frame, "ghost").pack(anchor="w")
         tk.Label(p, text="Atajos: Espacio reproducir · J rebobinar · L avanzar · K pausar · P proyectar · B negro · R aleatorio · Ctrl+E exportar",

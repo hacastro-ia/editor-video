@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import copy
+from bisect import bisect_left
 
 import numpy as np
 
 # Señales que pueden modular cualquier parámetro numérico (matriz de modulación).
-FUENTES = ["ninguna", "graves", "medios", "agudos", "volumen", "beat", "seno", "triángulo", "sierra"]
+FUENTES = ["ninguna", "graves", "medios", "agudos", "volumen", "beat", "seno", "triángulo", "sierra", "pulso", "azar por ciclo", "onda lenta"]
 N_SPEC = 32
 
 
@@ -25,10 +26,23 @@ class Param:
         self.lo = lo
         self.hi = hi
         self.choices = list(choices) if choices else []
+        self.keys = []
         self.mod_source, self.mod_amount = mod if mod else ("ninguna", 0.0)
 
     def clone(self):
-        return copy.copy(self)
+        p = copy.copy(self)
+        p.keys = list(self.keys)
+        return p
+
+    def at(self, index):
+        if not self.keys:
+            return self.value
+        i = bisect_left(self.keys,(index,))
+        if i == 0 or i == len(self.keys):
+            return self.keys[0 if not i else -1][1]
+        a,x = self.keys[i-1]
+        b,y = self.keys[i]
+        return x+(y-x)*(index-a)/(b-a)
 
 
 def F(key, label, default, lo, hi, mod=None):
@@ -56,7 +70,7 @@ def Btn(key, label):
     return Param(key, label, "button", None)
 
 
-BLEND_MODES = ["normal", "sumar", "pantalla", "multiplicar", "superponer", "diferencia", "aclarar", "oscurecer"]
+BLEND_MODES = ["normal", "sumar", "pantalla", "multiplicar", "superponer", "diferencia", "aclarar", "oscurecer", "exclusión", "luz suave", "restar", "dividir"]
 
 
 class Context:
@@ -64,6 +78,7 @@ class Context:
 
     def __init__(self):
         self.frame_index = 0
+        self.source_index = None
         self.time = 0.0
         self.fps = 30.0
         self.audio = zero_audio()
@@ -83,6 +98,12 @@ class Context:
             return 1.0 - abs(2.0 * ph - 1.0)
         if name == "sierra":
             return ph
+        if name == "pulso":
+            return float(ph < .5)
+        if name == "azar por ciclo":
+            return float((np.sin(np.floor(self.time*cycle)*78.233 + 12.9898)*43758.5453)%1)
+        if name == "onda lenta":
+            return .5-.5*float(np.cos(.5*np.pi*self.time*cycle))
         return 0.0
 
 
@@ -121,6 +142,8 @@ class Effect:
         p = self.params[key]
         v = p.value
         if p.kind in ("float", "int"):
+            if p.keys:
+                v = p.at(ctx.frame_index if ctx.source_index is None else ctx.source_index)
             if p.mod_source != "ninguna" and p.mod_amount != 0:
                 v = v + p.mod_amount * ctx.signal(p.mod_source) * (p.hi - p.lo)
                 v = min(max(v, p.lo), p.hi)
@@ -132,9 +155,16 @@ class Effect:
         """Se llama al pulsar un parámetro de tipo botón (lo sobrescriben los efectos que los usan)."""
 
     def reset_params(self):
-        for p in self.params.values():
+        defaults = {p.key:p for p in self.PARAMS}
+        for key,p in self.params.items():
             if p.kind != "button":
                 p.value = p.default
+                p.keys.clear()
+                src = defaults.get(key)
+                p.mod_source, p.mod_amount = self.DEFAULT_MODS.get(key,
+                    (src.mod_source, src.mod_amount) if src else ("ninguna", 0.))
+        self.error = ""
+        self.reset()
 
     def randomize(self, rng, amount=0.5):
         """Aleatoriza los parámetros alrededor de su valor actual (sin tocar mezcla, texto ni botones)."""

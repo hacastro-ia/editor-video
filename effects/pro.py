@@ -226,7 +226,20 @@ class CRTScreen(Effect):
     name = "Pantalla CRT"
     category = "Cinta analógica"
     LIVE_WHEN_PAUSED = False
-    PARAMS = [C("preset", "Preset de pantalla", list(CRT_PRESETS.keys())), Btn("aplicar", "Aplicar el preset"),
+    PARAMS = [C("captura", "Óptica", ["Cámara frente al tubo", "Señal directa"]),
+              C("aspecto","Formato del tubo",["Fuente","4:3"]),
+              F("hz", "Refresco del tubo · Hz", 59.94, 40, 120),
+              F("shutter", "Obturador · 1/s", 100, 24, 500),
+              F("lectura", "Lectura del sensor · ms", 8, 0, 32),
+              F("fase", "Fase vertical", .15, 0, 1),
+              F("banda", "Batido del barrido", .52, 0, 1),
+              F("pulso", "Pulso de cámara", .2, 0, 2),
+              F("angulo", "Perspectiva lateral", .06, -1, 1),
+              F("margen", "Distancia al cristal", .064, 0, .32),
+              F("reflejo", "Reflejo en el vidrio", .28, 0, 1),
+              F("moire", "Muaré del sensor", .24, 0, 1),
+              F("foco", "Desenfoque de cámara", .42, 0, 2),
+              C("preset", "Preset de pantalla", list(CRT_PRESETS.keys())), Btn("aplicar", "Aplicar el preset"),
               F("curvatura", "Curvatura del cristal", 0.35, 0.0, 1.0), F("esquinas", "Esquinas redondeadas y viñeta", 0.5, 0.0, 1.0),
               F("lineas", "Líneas de barrido", 0.45, 0.0, 1.0), I("lineas_pantalla", "Líneas de la pantalla", 240, 120, 720),
               C("mascara", "Máscara de fósforo", ["ninguna", "rejilla de apertura (RGB)", "máscara de sombra", "puntos"]),
@@ -244,6 +257,52 @@ class CRTScreen(Effect):
         self.rng = np.random.default_rng(4)
         self.prev = None
         self.n = 0
+        self.optics = None
+        self.mask_key = self.mask = self.lens = None
+
+    def _camera(self, img, ctx):
+        h, w = img.shape[:2]
+        V = lambda k: self.value(k, ctx)
+        key = (w, h, V("margen"), V("angulo"), V("curvatura"), V("moire"), V("aspecto"))
+        if self.optics != key:
+            x = np.linspace(-1, 1, w, dtype=np.float32)[None, :]
+            y = np.linspace(-1, 1, h, dtype=np.float32)[:, None]
+            z = (1 + key[2]) / (1 + .21 * key[3] * x)
+            u, v = x*z, y*z
+            if key[-1]=="4:3":
+                u *= max(1,w*.75/h)
+                v *= max(1,h*4/(3*w))
+            # Distancia firmada al contorno del cristal y bisel interior.
+            ax, ay = np.abs(u)-.89, np.abs(v)-.84
+            edge = np.hypot(np.maximum(ax, 0), np.maximum(ay, 0)*.69) + np.minimum(np.maximum(ax, ay*.69), 0) - .11
+            glass = np.clip(.5-edge*w*.32, 0, 1)
+            rim = 4 + 13*np.exp(-((edge-.032)/.012)**2) * (.75-.32*y)
+            glare = 34*np.exp(-((u+.55+.12*v)**2/.15+(v+.79+.12*u*u)**2/.023))
+            glare += 12*np.exp(-((u-.76)**2/.024+(v+.25)**2/.61)) + 5
+            pattern = np.cos((u*(1+.065*key[4]*v*v)+.03*v)*w*1.03)
+            mask = glass*(1 + .15*key[5]*pattern)
+            self.lens = (np.broadcast_to((u+1)*((w-1)/2),(h,w)), (v+1)*((h-1)/2), mask, rim*(1-glass), glare*glass)
+            self.lens = tuple(np.ascontiguousarray(m,dtype=np.float32) for m in self.lens)
+            self.optics = key
+        mx, my, mask, rim, glare = self.lens
+        t, hz = ctx.time, V("hz")
+        # Integrar el barrido durante la exposición: a 1/Hz desaparece el batido.
+        row = np.arange(h, dtype=np.float32)/h
+        phase = (t*hz+V("fase"))%1 + row*(hz*V("lectura")*.001-1)
+        exposure = hz/V("shutter")
+        gain = np.ones_like(row)
+        for k in (1, 2, 3):
+            gain += float(.64*V("banda")*np.sinc(k*exposure)/k)*np.cos(phase*(2*np.pi*k))
+        frame = cv2.multiply(img,cv2.resize(np.maximum(.12,gain)[:,None],(w,h))[:,:,None].repeat(3,2),dtype=cv2.CV_8U)
+        a = V("pulso")*w/640
+        dx = a*(3*np.sin(3.4*t)+.45*np.sin(13*t))
+        dy = a*(2*np.cos(4.1*t)+.55*np.sin(17*t))
+        frame = cv2.remap(frame, mx+float(dx), my+float(dy), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        sheen = rim+V("reflejo")*glare
+        frame = cv2.merge([cv2.convertScaleAbs(ch*mask+sheen) for ch in cv2.split(frame)])
+        if V("foco") > .05:
+            frame = cv2.GaussianBlur(frame, (0,0), V("foco")*max(.8,w/900))
+        return frame
 
     def on_button(self, key):
         if key == "aplicar":
@@ -302,32 +361,34 @@ class CRTScreen(Effect):
             period = h / float(self.value("lineas_pantalla", ctx))
             y = np.arange(h, dtype=np.float32)
             beam = 0.5 + 0.5 * np.cos(2 * np.pi * (y + (0.5 * period if self.n % 2 else 0) * 0.3) / period)
-            f *= (1.0 - ln * (1.0 - beam ** 0.8))[:, None, None]
+            f *= (1.0 - ln * min(1,period/2) * (1.0 - beam ** 0.8))[:, None, None]
         mk, ms = self.value("mascara", ctx), self.value("mascara_fuerza", ctx)
         if mk != "ninguna" and ms > 0.01:
-            cols = np.arange(w)
-            if mk == "rejilla de apertura (RGB)":
-                m = np.full((1, w, 3), 1.0 - ms, np.float32)
-                for c in range(3):
-                    m[0, (cols + c) % 3 == 0, c] = 1.0 + ms * 0.35
-                f *= m
-            elif mk == "máscara de sombra":
-                yy = np.arange(h)[:, None]
-                idx = (cols[None, :] + (yy % 2) * 1 + (yy // 2 % 2)) % 3
-                m = np.full((h, w, 3), 1.0 - ms, np.float32)
-                for c in range(3):
-                    m[..., c][idx == c] = 1.0 + ms * 0.35
-                f *= m
-            else:
-                yy = np.arange(h)[:, None]
-                dots = (0.5 + 0.5 * np.cos(cols[None, :] * 2.1) * np.cos(yy * 2.1)) * 0.7 + 0.3
-                f *= (1.0 - ms + ms * dots)[..., None]
+            if getattr(self,"mask_key",None)!=(mk,ms,w,h):
+                cols = np.arange(w)
+                if mk == "rejilla de apertura (RGB)":
+                    m = np.full((1, w, 3), 1.0 - ms, np.float32)
+                    for c in range(3):
+                        m[0, (cols + c) % 3 == 0, c] = 1.0 + ms * 0.35
+                elif mk == "máscara de sombra":
+                    yy = np.arange(h)[:, None]
+                    idx = (cols[None, :] + (yy % 2) * 1 + (yy // 2 % 2)) % 3
+                    m = np.full((h, w, 3), 1.0 - ms, np.float32)
+                    for c in range(3):
+                        m[..., c][idx == c] = 1.0 + ms * 0.35
+                else:
+                    yy = np.arange(h)[:, None]
+                    dots = (0.5 + 0.5 * np.cos(cols[None, :] * 2.1) * np.cos(yy * 2.1)) * 0.7 + 0.3
+                    m = (1.0 - ms + ms * dots)[..., None]
+                self.mask = m.astype(np.float32)
+                self.mask_key = (mk,ms,w,h)
+            f *= self.mask
         # --- resplandor del fósforo (bloom)
         rs = self.value("resplandor", ctx)
         if rs > 0.01:
             lum = np.clip((cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) - 0.55) / 0.45, 0, 1)[..., None]
-            bright = (f * lum * 255).astype(np.uint8)
-            f = f + fast_blur(bright, 7 * sc).astype(np.float32) * (1.0 / 255.0) * rs * 1.4
+            bright = cv2.convertScaleAbs(cv2.multiply(f,cv2.merge([lum[:,:,0]]*3)),alpha=255)
+            f = cv2.addWeighted(f,1.,fast_blur(bright,7*sc),rs*1.4/255,0,dtype=cv2.CV_32F)
         f *= self.value("brillo", ctx)
         # --- parpadeo, barra de interferencia, ruido
         fl = self.value("parpadeo", ctx)
@@ -340,20 +401,20 @@ class CRTScreen(Effect):
             f *= (1.0 - bar * 0.35 * np.exp(-((yy - pos) / 0.07) ** 2))[:, None, None]
         nz = self.value("ruido", ctx)
         if nz > 0.01:
-            f += (rng.standard_normal((h, w)).astype(np.float32) * 0.06 * nz)[..., None]
+            f += (rng.standard_normal((h, w),dtype=np.float32) * 0.06 * nz)[..., None]
         # --- viñeta y esquinas redondeadas
         co = self.value("esquinas", ctx)
         if co > 0.01:
             r2 = np.clip((np.abs(dx) ** 4 + np.abs(dy) ** 4) ** 0.5, 0, 1.6)
             vig = np.clip(1.0 - co * 1.1 * _smoothstep(0.55, 1.15, r2), 0, 1)
-            f *= cv2.resize(vig, (w, h), interpolation=cv2.INTER_LINEAR)[..., None]
-        out = np.clip(f * 255.0, 0, 255).astype(np.uint8)
+            cv2.multiply(f,cv2.merge([cv2.resize(vig,(w,h))]*3),dst=f)
+        out = cv2.convertScaleAbs(np.maximum(f,0),alpha=255)
         pe = self.value("persistencia", ctx)
         if pe > 0.01:
             if self.prev is not None and self.prev.shape == out.shape:
                 out = np.maximum(out, cv2.convertScaleAbs(self.prev, alpha=pe))
             self.prev = out.copy()
-        return out
+        return self._camera(out, ctx) if self.value("captura", ctx).startswith("Cámara") else out
 
 
 # --------------------------------------------------------------------------- halftone

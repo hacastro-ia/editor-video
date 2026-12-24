@@ -11,6 +11,7 @@ import os
 import subprocess
 import tempfile
 import wave
+from core.formats import encoding, pixel_ratio, reframe
 
 import cv2
 import numpy as np
@@ -54,7 +55,7 @@ def build_plan_audio(pcm, plan, fps, path, fade=256):
         w.writeframes(data.tobytes())
 
 
-def _start_encoder(out_path, w, h, fps, audio_input):
+def _start_encoder(out_path, w, h, fps, audio_input, crf):
     """Devuelve (proceso_ffmpeg, writer_cv2, nota). audio_input: ruta de un archivo con el audio o None."""
     ff = ffmpeg_exe()
     if ff:
@@ -65,11 +66,14 @@ def _start_encoder(out_path, w, h, fps, audio_input):
         cmd += ["-map", "0:v:0"]
         if audio_input:
             cmd += ["-map", "1:a:0?"]
-        cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", out_path]
+        cmd += encoding(out_path,crf) + [out_path]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, **popen_kwargs())
         return proc, None, ""
+    if not out_path.lower().endswith(".mp4"):
+        raise RuntimeError("AVI y M2T requieren FFmpeg.")
     writer = cv2.VideoWriter(out_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    if not writer.isOpened():
+        raise RuntimeError("No se pudo crear el archivo de video.")
     return None, writer, "FFmpeg no encontrado: el video se guardó SIN audio."
 
 
@@ -79,7 +83,8 @@ def _finish(proc, writer, cancelled):
             proc.stdin.close()
         except Exception:
             pass
-        err = proc.stderr.read().decode(errors="ignore")
+        with proc.stderr:
+            err = proc.stderr.read().decode(errors="ignore")
         rc = proc.wait()
         if rc != 0 and not cancelled:
             raise RuntimeError(f"FFmpeg falló: {err[-400:]}")
@@ -88,7 +93,19 @@ def _finish(proc, writer, cancelled):
 
 
 def export_video(src_path, out_path, chain, ctx, max_width, audio=None, progress=None, cancel=None,
-                 plan=None, pcm=None):
+                 plan=None, pcm=None, crf=18, aspect="Original", fit="Ajustar", field="Desactivado"):
+    """Sustituye el archivo de destino solo si terminó la codificación."""
+    if os.path.normcase(os.path.realpath(src_path)) == os.path.normcase(os.path.realpath(out_path)):
+        raise ValueError("El destino no puede ser el video original.")
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out_path))) as folder:
+        temp = os.path.join(folder,"render"+os.path.splitext(out_path)[1])
+        result = _render(src_path,temp,chain,ctx,max_width,audio,progress,cancel,plan,pcm,crf,aspect,fit,field)
+        if os.path.isfile(temp):
+            os.replace(temp,out_path)
+        return result
+
+
+def _render(src_path,out_path,chain,ctx,max_width,audio,progress,cancel,plan,pcm,crf,aspect,fit,field):
     """Procesa los fotogramas con la cadena de efectos y guarda el MP4.
 
     audio: análisis que alimenta las señales de los efectos (o None).
@@ -103,7 +120,8 @@ def export_video(src_path, out_path, chain, ctx, max_width, audio=None, progress
     first_raw = fetcher.get(plan[0][0]) if plan else cap.read()[1]
     if first_raw is None:
         raise RuntimeError("El video no tiene fotogramas.")
-    first = prepare_frame(first_raw, max_width)
+    sar = pixel_ratio(cap)
+    first = reframe(first_raw,max_width,aspect,fit,sar,field)
     h, w = first.shape[:2]
 
     chain.reset()
@@ -123,7 +141,7 @@ def export_video(src_path, out_path, chain, ctx, max_width, audio=None, progress
             warn = " (sin audio: no se pudo leer la pista de sonido)"
     else:
         audio_input = src_path
-    proc, writer, no_ffmpeg = _start_encoder(out_path, w, h, fps, audio_input)
+    proc, writer, no_ffmpeg = _start_encoder(out_path, w, h, fps, audio_input, crf)
 
     n_total = len(plan) if plan else total
     i = 0
@@ -137,7 +155,7 @@ def export_video(src_path, out_path, chain, ctx, max_width, audio=None, progress
                 raw = fetcher.get(idx)
                 if raw is None:
                     break
-                f = first if i == 0 else prepare_frame(raw, max_width)
+                f = first if i == 0 else reframe(raw,max_width,aspect,fit,sar,field)
                 ctx.transport = state
                 ctx.time = i / fps
                 ctx.audio = audio.features_at(idx / fps) if (audio is not None and state == "play") else zero_audio()
@@ -148,10 +166,11 @@ def export_video(src_path, out_path, chain, ctx, max_width, audio=None, progress
                     ok, frame = cap.read()
                     if not ok:
                         break
-                    f = prepare_frame(frame, max_width)
+                    f = reframe(frame,max_width,aspect,fit,sar,field)
                 ctx.transport = "play"
                 ctx.time = i / fps
                 ctx.audio = audio.features_at(ctx.time) if audio is not None else zero_audio()
+            ctx.source_index = idx if plan else i
             ctx.frame_index = i
             ctx.fps = fps
             out = chain.process(f, ctx)

@@ -25,6 +25,8 @@ def by_category():
 
 def blend(base, top, mode, mix):
     """Mezcla `top` sobre `base` con un modo tipo Photoshop / TouchDesigner (Composite) y una opacidad."""
+    if mode == "normal":
+        return cv2.addWeighted(base, 1-float(mix), top, float(mix), 0)
     b = base.astype(np.float32) * (1.0 / 255.0)
     t = top.astype(np.float32) * (1.0 / 255.0)
     if mode == "sumar":
@@ -37,6 +39,15 @@ def blend(base, top, mode, mix):
         r = np.where(b < 0.5, 2.0 * b * t, 1.0 - 2.0 * (1.0 - b) * (1.0 - t))
     elif mode == "diferencia":
         r = np.abs(b - t)
+    elif mode == "exclusión":
+        r = b+t-2*b*t
+    elif mode == "luz suave":
+        d = np.where(b <= .25, ((16*b-12)*b+4)*b, np.sqrt(b))
+        r = np.where(t <= .5,b-(1-2*t)*b*(1-b),b+(2*t-1)*(d-b))
+    elif mode == "restar":
+        r = np.maximum(0,b-t)
+    elif mode == "dividir":
+        r = np.minimum(1,b/np.maximum(t,1/255))
     elif mode == "aclarar":
         r = np.maximum(b, t)
     elif mode == "oscurecer":

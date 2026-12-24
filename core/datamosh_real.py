@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import random
+from core.formats import dimensions, encoding, pixel_ratio
 import subprocess
 import tempfile
 
@@ -38,11 +39,12 @@ def video_info(path):
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    w = round(w*pixel_ratio(cap))
     cap.release()
     return fps, n, w, h
 
 
-def encode_m4v(src, dst, fps, size, key_times=(), quality=4, start=None, duration=None):
+def encode_m4v(src, dst, fps, size, key_times=(), quality=4, start=None, duration=None,fit="Ajustar"):
     """Video -> flujo MPEG-4 crudo (sin B-frames). I-frames al inicio y en key_times (segundos)."""
     ff = ffmpeg_exe()
     cmd = [ff, "-y", "-loglevel", "error"]
@@ -51,8 +53,11 @@ def encode_m4v(src, dst, fps, size, key_times=(), quality=4, start=None, duratio
     cmd += ["-i", src]
     if duration:
         cmd += ["-t", f"{duration}"]
-    cmd += ["-an", "-vf", f"scale={size[0]}:{size[1]},fps={fps}", "-c:v", "mpeg4", "-q:v", str(quality), "-bf", "0",
-            "-g", "100000", "-sc_threshold", "0", "-pix_fmt", "yuv420p"]
+    w,h = size
+    geom = f"scale={w}:{h}:force_original_aspect_ratio="
+    geom += f"increase,crop={w}:{h}" if fit=="Recortar" else f"decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+    cmd += ["-an", "-vf", f"scale=trunc(iw*sar/2)*2:ih,setsar=1,{geom},setsar=1,fps={fps}", "-c:v", "mpeg4", "-q:v", str(quality), "-bf", "0",
+            "-g", "100000", "-sc_threshold", "1000000000", "-pix_fmt", "yuv420p"]
     if key_times:
         cmd += ["-force_key_frames", ",".join(f"{t:.3f}" for t in sorted(key_times))]
     cmd += ["-f", "m4v", dst]
@@ -81,34 +86,40 @@ def split_packets(data: bytes):
         e = starts[k + 1] if k + 1 < len(starts) else n
         pkt = data[s:e]
         v = pkt.find(VOP)
-        kind = "IPBS"[pkt[v + 4] >> 6] if v >= 0 else "P"
+        kind = "IPBS"[pkt[v + 4] >> 6] if 0 <= v < len(pkt)-4 else "P"
         packets.append((pkt, kind))
     return packets
 
 
 def decode_m4v(m4v_path, out_path, fps, audio_src=None, audio_start=None):
     ff = ffmpeg_exe()
-    cmd = [ff, "-y", "-loglevel", "error", "-f", "m4v", "-framerate", f"{fps}", "-i", m4v_path]
+    cmd = [ff, "-y", "-loglevel", "error", "-f", "m4v", "-r", f"{fps}", "-i", m4v_path]
     if audio_src:
         if audio_start:
             cmd += ["-ss", f"{audio_start}"]
         cmd += ["-i", audio_src]
     cmd += ["-map", "0:v:0"]
     if audio_src:
-        cmd += ["-map", "1:a:0?", "-c:a", "aac", "-b:a", "192k"]
-    cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out_path]
+        cmd += ["-map", "1:a:0?"]
+    cmd += ["-vf", f"setpts=N/({fps}*TB)", "-fps_mode", "passthrough"] + encoding(out_path) + [out_path]
     _run(cmd)
 
 
 def datamosh_file(sources, out_path, mode=MODES[0], size=None, gop_seconds=2.0, remove="todos", every=1,
                   range_s=(0.0, 1e9), repeat_times=(), repeat_count=24, repeat_len=1, seed=1, quality=4,
-                  keep_audio=True, log=None):
+                  keep_audio=True, log=None,aspect="Original",fit="Ajustar"):
     """Genera un video con datamosh real. Devuelve un mensaje con lo que hizo."""
     say = log or (lambda m: None)
     if not ffmpeg_exe():
         raise RuntimeError("No se encontró FFmpeg (pip install imageio-ffmpeg).")
+    if not sources or any(os.path.normcase(os.path.realpath(s)) == os.path.normcase(os.path.realpath(out_path)) for s in sources):
+        raise ValueError("Elige un destino distinto de los originales.")
+    if not gop_seconds >= .04:
+        raise ValueError("El intervalo mínimo es 0,04 s.")
     fps, _, w0, h0 = video_info(sources[0])
-    w, h = size or (w0 - w0 % 2, h0 - h0 % 2)
+    if min(w0, h0) < 2:
+        raise ValueError("No se pudo abrir el video de origen.")
+    w, h = dimensions(w0,h0,size[0] if size else 0,aspect) if aspect!="Original" else size or (w0,h0)
     w, h = w - w % 2, h - h % 2
     rng = random.Random(seed)
     tmp = tempfile.mkdtemp(prefix="mosh_")
@@ -118,7 +129,7 @@ def datamosh_file(sources, out_path, mode=MODES[0], size=None, gop_seconds=2.0, 
             for k, src in enumerate(sources):
                 say(f"Codificando {os.path.basename(src)}…")
                 m4v = os.path.join(tmp, f"c{k}.m4v")
-                encode_m4v(src, m4v, fps, (w, h), quality=quality)
+                encode_m4v(src, m4v, fps, (w, h), quality=quality,fit=fit)
                 with open(m4v, "rb") as f:
                     pk = split_packets(f.read())
                 packets += pk if k == 0 else [p for i, p in enumerate(pk) if not (i == 0 and p[1] == "I")]
@@ -133,7 +144,7 @@ def datamosh_file(sources, out_path, mode=MODES[0], size=None, gop_seconds=2.0, 
                     t += gop_seconds
             say("Codificando a MPEG-4…")
             m4v = os.path.join(tmp, "a.m4v")
-            encode_m4v(sources[0], m4v, fps, (w, h), key_times=keys, quality=quality)
+            encode_m4v(sources[0], m4v, fps, (w, h), key_times=keys, quality=quality,fit=fit)
             with open(m4v, "rb") as f:
                 pk = split_packets(f.read())
             if mode == MODES[0]:                               # clásico
@@ -151,17 +162,33 @@ def datamosh_file(sources, out_path, mode=MODES[0], size=None, gop_seconds=2.0, 
                 marks = sorted({int(t * fps) for t in repeat_times if t * fps < len(pk)})
                 if not marks:
                     marks = [len(pk) // 3]
-                out, i = [], 0
+                # Avanzar hasta el primer delta válido, nunca repetir un I-frame.
+                valid = set()
+                for mark in marks:
+                    j = max(0,mark)
+                    while j < len(pk) and pk[j][1] != "P":
+                        j += 1
+                    if j < len(pk):
+                        valid.add(j)
+                if not valid:
+                    raise ValueError("No hay P-frames en el intervalo elegido.")
+                marks = valid
+                out, i, used = [], 0, 0
                 while i < len(pk):
                     if i in marks and pk[i][1] == "P":
-                        block = pk[i:i + max(1, repeat_len)]
+                        used += 1
+                        block = []
+                        for packet in pk[i:i + max(1, repeat_len)]:
+                            if packet[1] != "P":
+                                break
+                            block.append(packet)
                         out += block * max(1, repeat_count)
                         i += len(block)
                     else:
                         out.append(pk[i])
                         i += 1
                 packets = out
-                msg = f"Se repitieron {len(marks)} bloque(s) de P-frames ×{repeat_count}."
+                msg = f"Se repitieron {used} bloque(s) de P-frames ×{repeat_count}."
             else:                                              # barajar
                 chunks, cur = [], []
                 for data, kind in pk:
@@ -176,12 +203,17 @@ def datamosh_file(sources, out_path, mode=MODES[0], size=None, gop_seconds=2.0, 
                 for c in rest:                                 # sin I-frame: cada trozo aplica su movimiento sobre el anterior
                     packets += [p for i, p in enumerate(c) if not (i == 0 and p[1] == "I")]
                 msg = f"Se barajaron {len(rest)} trozos de {gop_seconds:.1f} s."
+        if not packets or packets[0][1] != "I":
+            raise ValueError("Flujo MPEG-4 sin referencia inicial.")
         edited = os.path.join(tmp, "edit.m4v")
         with open(edited, "wb") as f:
             for data, _ in packets:
                 f.write(data)
         say("Decodificando el flujo roto…")
-        decode_m4v(edited, out_path, fps, audio_src=sources[0] if keep_audio and mode != MODES[2] else None)
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out_path))) as folder:
+            rendered = os.path.join(folder,"datamosh"+os.path.splitext(out_path)[1])
+            decode_m4v(edited, rendered, fps, audio_src=sources[0] if keep_audio and mode != MODES[2] else None)
+            os.replace(rendered,out_path)
         return f"Listo: {len(packets)} fotogramas. {msg}"
     finally:
         for fn in os.listdir(tmp):

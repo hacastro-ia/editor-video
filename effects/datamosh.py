@@ -60,6 +60,12 @@ class DatamoshBend(Effect):
         "pack (bloques de códec)": "Vectores por macrobloques, con el aspecto cuadriculado de un códec roto.",
     }}
     PARAMS = [C("modo", "Modo", list(HELP["modo"].keys())),
+              C("cortes", "Cambio de escena", ["Fundir vectores", "Reconstruir", "Ignorar"]),
+              F("umbral_corte", "Umbral de corte", .31, .04, 1),
+              F("detalle", "Recuperar textura en movimiento", .08, 0, 1),
+              F("piso", "Eliminar vibración · px", .4, 0, 5),
+              F("canales", "Dispersión de vectores RGB", 0, 0, 1),
+              C("precision", "Resolución de flujo", ["Rápida", "Normal", "Fina"], "Normal"),
               F("fuerza", "Fuerza de arrastre", 1.0, 0.0, 4.0),
               F("retencion", "Inercia del movimiento", 0.0, 0.0, 0.98),
               I("bloque", "Tamaño de macrobloque (px)", 16, 4, 64),
@@ -86,7 +92,7 @@ class DatamoshBend(Effect):
 
     def process(self, frame, ctx):
         h, w = frame.shape[:2]
-        small = _small_gray(frame)
+        small = _small_gray(frame, {"Rápida":192, "Normal":320, "Fina":560}[self.value("precision",ctx)])
         if self.acc is None or self.acc.shape[:2] != (h, w) or self.prev is None or self.prev.shape != small.shape:
             self.acc = frame.astype(np.float32)
             self.prev = small
@@ -94,12 +100,20 @@ class DatamoshBend(Effect):
             self.since = 0
             return frame
         modo = self.value("modo", ctx)
-        flow = _to_full(_farneback(small, self.prev), w, h, small.shape[1])
+        cut = cv2.mean(cv2.absdiff(small, self.prev))[0] > 255*self.value("umbral_corte",ctx)
+        policy = self.value("cortes",ctx)
+        if cut and policy == "Reconstruir":
+            self.force = True
+        flow = _farneback(small, self.prev)
         s = self.value("suavizado", ctx)
         if modo.startswith("fluid"):
             s = max(s, 12.0)
         if s > 0.3:
-            flow = cv2.GaussianBlur(flow, (0, 0), s)
+            flow = cv2.GaussianBlur(flow, (0, 0), max(.3,s*small.shape[1]/w))
+        flow = _to_full(flow, w, h, small.shape[1])
+        mag = cv2.magnitude(flow[...,0], flow[...,1])
+        floor = self.value("piso",ctx)
+        flow *= np.clip((mag-floor)/max(.01, floor),0,1)[...,None]
         if modo.startswith("stretch"):
             flow = flow.mean(axis=(0, 1), keepdims=True) * 1.6 + flow * 0.25
             flow = np.broadcast_to(flow, (h, w, 2)).astype(np.float32)
@@ -118,7 +132,9 @@ class DatamoshBend(Effect):
                 flow = flow + ret * self.prev_flow
             lim = 0.3 * w
             flow = np.clip(flow, -lim, lim)
-            self.prev_flow = flow
+        if cut and policy == "Fundir vectores":
+            flow = self.prev_flow*.95 if self.prev_flow is not None else np.zeros_like(flow)
+        self.prev_flow = flow
         nz = self.value("ruido", ctx)
         if nz > 0.01:
             b = self.value("bloque", ctx)
@@ -127,8 +143,14 @@ class DatamoshBend(Effect):
             vec = self.rng.normal(0, 6 + 30 * nz, (gh, gw, 2)).astype(np.float32) * hit[..., None]
             flow = flow + cv2.resize(vec, (w, h), interpolation=cv2.INTER_NEAREST)
         gx, gy = grid(w, h)
-        self.acc = cv2.remap(self.acc, gx + flow[..., 0], gy + flow[..., 1], cv2.INTER_LINEAR,
-                             borderMode=cv2.BORDER_REPLICATE)
+        rgb = self.value("canales",ctx)
+        if rgb:
+            self.acc = cv2.merge([cv2.remap(ch, gx+flow[...,0]*m, gy+flow[...,1]*m,
+                                           cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+                                  for ch,m in zip(cv2.split(self.acc), (1-rgb,1,1+rgb))])
+        else:
+            self.acc = cv2.remap(self.acc, gx + flow[...,0], gy + flow[...,1], cv2.INTER_LINEAR,
+                                 borderMode=cv2.BORDER_REPLICATE)
         self.since += 1
         n = self.value("iframe", ctx)
         key = self.force or (n > 0 and self.since >= n) or (self.value("iframe_beat", ctx) and _beat_edge(self, ctx))
@@ -139,7 +161,9 @@ class DatamoshBend(Effect):
             self.prev_flow = None
         else:
             r = self.value("refresco", ctx)
-            self.acc = self.acc * (1 - r) + frame.astype(np.float32) * r
+            if not cut:
+                r += (1-r)*self.value("detalle", ctx)*np.minimum(mag/12,1)[:,:,None]
+            self.acc += (frame-self.acc)*r
         self.prev = small
         return np.clip(self.acc, 0, 255).astype(np.uint8)
 

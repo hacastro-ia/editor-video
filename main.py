@@ -39,6 +39,7 @@ def _comprobar_dependencias():
 
 
 if __name__ == "__main__":
-    _comprobar_dependencias()
+    if not getattr(sys, "frozen", False):
+        _comprobar_dependencias()
     from ui.app import App
     App().mainloop()
